@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Lint, typecheck, test (PGlite), build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  test-postgres:
+    name: Test against PostgreSQL 17
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ledger
+          POSTGRES_PASSWORD: ledger
+          POSTGRES_DB: ledger_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ledger -d ledger_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      # Each test file migrates into its own schema on this server, so the
+      # concurrency tests exercise real SERIALIZABLE conflicts and retries.
+      TEST_DATABASE_URL: postgres://ledger:ledger@localhost:5432/ledger_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    needs: [verify]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ledger-service:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test container
+        run: |
+          docker network create ledger-ci
+          docker run -d --name pg --network ledger-ci \
+            -e POSTGRES_USER=ledger -e POSTGRES_PASSWORD=ledger -e POSTGRES_DB=ledger \
+            postgres:17-alpine
+          for i in $(seq 1 30); do
+            docker exec pg pg_isready -h 127.0.0.1 -U ledger -d ledger && break
+            sleep 1
+          done
+          docker run --rm --network ledger-ci \
+            -e DATABASE_URL=postgres://ledger:ledger@pg:5432/ledger \
+            ledger-service:ci node dist/db/migrate-cli.js
+          docker run -d --name app --network ledger-ci -p 3000:3000 \
+            -e DATABASE_URL=postgres://ledger:ledger@pg:5432/ledger \
+            ledger-service:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3000/readyz && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/readyz
+          docker stop --time 15 app
+          docker logs app | tail -n 5
