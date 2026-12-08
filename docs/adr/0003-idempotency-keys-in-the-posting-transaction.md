@@ -38,8 +38,14 @@ protection, a retried "move EUR 50 from Alice to Bob" moves EUR 100.
 
 - Keys are global, not per-client, because the service has no authentication
   yet. With auth, the primary key becomes `(client_id, key)`.
-- Keys are never expired. Production would add a TTL (e.g. 24–72 h) and a
-  periodic purge job. Until then, the table grows by one row per posting.
+- Keys expire after `IDEMPOTENCY_KEY_TTL_HOURS` (default 24 h; `0` keeps them
+  forever). Expiry is judged by the database clock (`created_at < now() - ttl`),
+  never the app server's. Within the posting transaction an expired row is
+  deleted and replaced, so the key behaves exactly as if it had never been used,
+  and concurrent reuses of one expired key still produce a single posting.
+  `npm run purge:idempotency-keys` deletes expired rows oldest-first in bounded
+  batches so the table stops growing without bound. (Added 2026-12-08, migration
+  `0002`.)
 - `POST /transactions/:id/reverse` does not take a key. It is naturally idempotent
   in effect: a second attempt gets `409 transaction-already-reversed`, which
   carries the existing reversal's id. A UNIQUE constraint guarantees this.

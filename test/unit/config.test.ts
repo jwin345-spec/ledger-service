@@ -10,6 +10,8 @@ describe('loadConfig', () => {
       HOST: '0.0.0.0',
       MIGRATE_ON_START: false,
       TX_MAX_ATTEMPTS: 8,
+      IDEMPOTENCY_KEY_TTL_HOURS: 24,
+      IDEMPOTENCY_PURGE_BATCH_SIZE: 1000,
     });
   });
 
@@ -31,6 +33,16 @@ describe('loadConfig', () => {
       expect((error as Error).message).toMatch(/DATABASE_URL/);
       expect((error as Error).message).toMatch(/PORT/);
     }
+  });
+
+  it('allows disabling idempotency key expiry but rejects a negative TTL', () => {
+    expect(
+      loadConfig({ DATABASE_URL: 'pglite:memory', IDEMPOTENCY_KEY_TTL_HOURS: '0' })
+        .IDEMPOTENCY_KEY_TTL_HOURS,
+    ).toBe(0);
+    expect(() =>
+      loadConfig({ DATABASE_URL: 'pglite:memory', IDEMPOTENCY_KEY_TTL_HOURS: '-1' }),
+    ).toThrow(/IDEMPOTENCY_KEY_TTL_HOURS/);
   });
 
   it('requires DATABASE_URL', () => {

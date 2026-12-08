@@ -24,6 +24,8 @@ export interface AppOptions {
   /** A pino instance; logging is disabled when omitted (tests). */
   readonly logger?: FastifyBaseLogger;
   readonly maxTransactionAttempts?: number;
+  /** Idempotency key lifetime; defaults to 24. 0 keeps keys forever. */
+  readonly idempotencyKeyTtlHours?: number;
   readonly isShuttingDown?: () => boolean;
 }
 
@@ -73,6 +75,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const accounts = new AccountService(options.db);
   const transactions = new TransactionService(options.db, {
     maxAttempts: options.maxTransactionAttempts ?? 8,
+    idempotencyKeyTtlSeconds: (options.idempotencyKeyTtlHours ?? 24) * 3_600,
     logger: app.log,
   });
 

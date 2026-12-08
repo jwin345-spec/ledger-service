@@ -13,12 +13,15 @@ export interface TestContext {
 }
 
 export async function createTestContext(
-  options: { maxTransactionAttempts?: number } = {},
+  options: { maxTransactionAttempts?: number; idempotencyKeyTtlHours?: number } = {},
 ): Promise<TestContext> {
   const database = await createTestDatabase();
   const app = await buildApp({
     db: database.db,
     maxTransactionAttempts: options.maxTransactionAttempts ?? 25,
+    ...(options.idempotencyKeyTtlHours === undefined
+      ? {}
+      : { idempotencyKeyTtlHours: options.idempotencyKeyTtlHours }),
   });
   await app.ready();
   return {

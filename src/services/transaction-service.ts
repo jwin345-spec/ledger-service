@@ -33,6 +33,11 @@ export interface ServiceLogger {
 
 export interface TransactionServiceOptions {
   readonly maxAttempts: number;
+  /**
+   * How long an idempotency key protects against duplicates. After this, the
+   * same key is accepted as a brand-new request. 0 or omitted: never expires.
+   */
+  readonly idempotencyKeyTtlSeconds?: number | undefined;
   readonly logger?: ServiceLogger | undefined;
 }
 
@@ -57,6 +62,9 @@ export class TransactionService {
    * Only successful responses are stored. A request rejected by business
    * rules leaves no trace, so the client may retry it with the same key once
    * the condition (e.g. insufficient funds) has changed.
+   *
+   * A key older than the configured TTL is treated as never used: its row is
+   * deleted and replaced in the same transaction as the new posting.
    */
   async post(
     command: PostTransactionCommand,
@@ -65,8 +73,18 @@ export class TransactionService {
     const requestHash = fingerprint(command);
 
     return this.#serializable(async (tx): Promise<PostTransactionResult> => {
-      const stored = await idempotency.findIdempotencyKey(tx, idempotencyKey);
-      if (stored) {
+      const stored = await idempotency.findIdempotencyKey(
+        tx,
+        idempotencyKey,
+        this.#options.idempotencyKeyTtlSeconds ?? 0,
+      );
+      if (stored?.expired) {
+        this.#options.logger?.debug(
+          { idempotencyKey },
+          'idempotency key expired; treating request as new',
+        );
+        await idempotency.deleteIdempotencyKey(tx, idempotencyKey);
+      } else if (stored) {
         if (stored.requestHash !== requestHash) {
           throw new IdempotencyKeyReusedError(idempotencyKey);
         }

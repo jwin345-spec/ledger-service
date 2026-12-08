@@ -238,6 +238,21 @@ are written in the **same database transaction** as the posting. This means:
 Only successes are stored. A request refused for insufficient funds can be retried
 with the same key after the account is topped up.
 
+Keys expire after `IDEMPOTENCY_KEY_TTL_HOURS` (default 24, `0` keeps them forever).
+Age is measured with the database clock that stamped the key, so app-server clock
+skew cannot expire a key early. An expired key is treated as never used: its row is
+replaced in the same transaction as the new posting, so a reused expired key posts
+again (even with a different body) instead of replaying or returning `409`. Expired
+rows are reclaimed by a separate job that deletes the oldest first in bounded
+batches (each batch is its own short statement, backed by an index on `created_at`):
+
+```bash
+npm run purge:idempotency-keys        # dev (tsx); purge:idempotency-keys:prod runs dist/
+```
+
+Run it from cron or a Kubernetes CronJob. It is safe alongside live traffic because
+the API already ignores expired keys; the purge only reclaims space.
+
 ### Isolation level ([ADR 0002](docs/adr/0002-serializable-isolation-with-retries.md))
 
 Posting is read, check, then write: read balances, refuse overdrafts, insert entries
@@ -302,7 +317,8 @@ src/
   domain/          pure rules: account types, balancing, overdrafts, reversals, errors
   services/        use cases + DTOs; own transaction boundaries and idempotency
   repositories/    Kysely queries, one module per aggregate
-  db/              connection factory, PGlite dialect, migrator, SERIALIZABLE retry
+  db/              connection factory, PGlite dialect, migrator, SERIALIZABLE retry,
+                   migrate and idempotency-key purge CLIs
   http/            Zod schemas, routes, RFC 7807 error mapping
   lib/             uuidv7, cursors, request fingerprinting
   app.ts           Fastify composition root
@@ -326,6 +342,8 @@ docs/adr/          architecture decision records
 | `DATABASE_STATEMENT_TIMEOUT_MS` | `5000`             | Server-side statement timeout                                 |
 | `MIGRATE_ON_START`              | `false`            | Convenient locally; production runs `migrate:prod` separately |
 | `TX_MAX_ATTEMPTS`               | `8`                | Attempts per SERIALIZABLE unit of work before 503             |
+| `IDEMPOTENCY_KEY_TTL_HOURS`     | `24`               | How long a key blocks duplicates; `0` disables expiry         |
+| `IDEMPOTENCY_PURGE_BATCH_SIZE`  | `1000`             | Rows deleted per statement by the purge job                   |
 | `SHUTDOWN_TIMEOUT_MS`           | `10000`            | Hard deadline for graceful shutdown                           |
 
 ## Intentionally out of scope
@@ -335,8 +353,6 @@ the next step in a production rollout:
 
 - **Authentication, authorization and multi-tenancy.** With auth, idempotency keys
   would be scoped per client (`(client_id, key)`).
-- **Idempotency-key expiry.** Keys are kept forever. Production needs a TTL and a
-  purge job.
 - **Currency exponents and FX.** The ledger stores minor units and does not know
   that JPY has 0 decimals. Conversions are modelled as balanced multi-currency
   transactions through clearing accounts, but there is no rate source.

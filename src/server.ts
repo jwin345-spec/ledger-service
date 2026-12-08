@@ -37,6 +37,7 @@ const app = await buildApp({
   db,
   logger,
   maxTransactionAttempts: config.TX_MAX_ATTEMPTS,
+  idempotencyKeyTtlHours: config.IDEMPOTENCY_KEY_TTL_HOURS,
   isShuttingDown: () => shuttingDown,
 });
 

@@ -16,6 +16,8 @@
     "build": "tsc -p tsconfig.build.json",
     "migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
     "migrate:prod": "node --env-file-if-exists=.env dist/db/migrate-cli.js",
+    "purge:idempotency-keys": "tsx --env-file-if-exists=.env src/db/purge-idempotency-keys-cli.ts",
+    "purge:idempotency-keys:prod": "node --env-file-if-exists=.env dist/db/purge-idempotency-keys-cli.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",

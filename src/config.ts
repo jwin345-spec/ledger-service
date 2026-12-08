@@ -24,6 +24,13 @@ const configSchema = z.object({
   MIGRATE_ON_START: booleanFromEnv.default(false),
   /** Upper bound on attempts for a SERIALIZABLE transaction that keeps conflicting. */
   TX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(8),
+  /**
+   * How long a stored idempotency key blocks duplicates. After this the key may
+   * be reused for a new request, and the purge job deletes it. 0 disables expiry.
+   */
+  IDEMPOTENCY_KEY_TTL_HOURS: z.coerce.number().int().min(0).max(8_760).default(24),
+  /** Rows deleted per statement by `npm run purge:idempotency-keys`. */
+  IDEMPOTENCY_PURGE_BATCH_SIZE: z.coerce.number().int().min(1).max(100_000).default(1_000),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
 });
 
